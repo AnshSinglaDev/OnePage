@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <rect x="2" y="2" width="124" height="124" rx="28" ry="28" fill="#ffffff" stroke="#d4d4d8" stroke-width="3"/>
+  <text
+    x="64"
+    y="86"
+    text-anchor="middle"
+    font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Arial, sans-serif"
+    font-size="62"
+    font-weight="800"
+    letter-spacing="-2"
+    fill="#111111"
+  >1P</text>
+</svg>

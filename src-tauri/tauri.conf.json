@@ -1,0 +1,48 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "OnePage",
+  "version": "1.0.0",
+  "identifier": "com.anshsingla.onepage",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "OnePage",
+        "width": 1280,
+        "height": 860,
+        "minWidth": 900,
+        "minHeight": 650,
+        "resizable": true,
+        "fullscreen": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "createUpdaterArtifacts": true,
+    "icon": [
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEY4NUQzMkE2QUExOTA5QzUKUldURkNSbXFwakpkK0E3RmREcnBZcEU0Z3FiRXBoQURrcllvelluUHU4SHZET0YvWURvUnF1bHIK",
+      "endpoints": [
+        "https://github.com/AnshSinglaDev/OnePage/releases/latest/download/latest.json"
+      ]
+    }
+  }
+}
+

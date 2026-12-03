@@ -1,0 +1,8 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+src-tauri/target/
+tsconfig.tsbuildinfo
+
+# Tauri updater private signing key (NEVER commit this!)
+src-tauri/updater.key
