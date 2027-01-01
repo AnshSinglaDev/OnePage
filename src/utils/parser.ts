@@ -5,7 +5,10 @@ import { StatementData, LedgerEntry } from '../types';
  * Robustly parses statements from Excel (TSV/CSV), Tally (text/spaces), Marg ERP, etc.
  * Handles space-separated, tab-separated, comma-separated columns, and trailing Dr/Cr suffixes.
  */
-export function parseStatementText(text: string): StatementData {
+export function parseStatementText(
+  text: string,
+  options?: { fallbackDate?: string }
+): StatementData {
   const lines = text
     .split(/\r?\n/)
     .map(l => l.trim())
@@ -13,7 +16,7 @@ export function parseStatementText(text: string): StatementData {
 
   let title = 'Demo Trading Co.';
   let subtitle = 'Amount Receivable';
-  let asOnDate = new Date().toISOString().split('T')[0];
+  let asOnDate = options?.fallbackDate || new Date().toISOString().split('T')[0];
 
   const entries: LedgerEntry[] = [];
   let idCounter = 1;
@@ -40,12 +43,28 @@ export function parseStatementText(text: string): StatementData {
         continue;
       }
       if (/amount receivable|outstanding|balance sheet|trial balance|debtors/i.test(rawLine)) {
-        subtitle = rawLine.replace(/[,;]+$/, '').trim();
+        const inlineDate = rawLine.match(/as on\s*[:\-]?\s*([^,;]+)/i);
+        if (inlineDate) {
+          asOnDate = inlineDate[1].trim();
+          subtitle = rawLine.replace(/\s*as on\s*[:\-]?.*$/i, '').replace(/[,;]+$/, '').trim() || subtitle;
+        } else {
+          subtitle = rawLine.replace(/[,;]+$/, '').trim();
+        }
         continue;
       }
       if (/as on\s*[:\-]?/i.test(rawLine)) {
         const dateMatch = rawLine.match(/as on\s*[:\-]?\s*([^,;]+)/i);
         if (dateMatch) asOnDate = dateMatch[1].trim();
+        continue;
+      }
+      if (/(?:for the period|period)\s*[:\-]?/i.test(rawLine)) {
+        const periodMatch = rawLine.match(/(?:for the period|period)\s*[:\-]?\s*([^,;]+)/i);
+        if (periodMatch) asOnDate = periodMatch[1].trim();
+        continue;
+      }
+      const rangeMatch = rawLine.match(/(\d{1,2}[-\/][A-Za-z0-9]{2,3}[-\/]\d{2,4}\s+to\s+\d{1,2}[-\/][A-Za-z0-9]{2,3}[-\/]\d{2,4})/i);
+      if (rangeMatch) {
+        asOnDate = rangeMatch[1].trim();
         continue;
       }
     }
@@ -73,7 +92,9 @@ export function parseStatementText(text: string): StatementData {
 function extractAccountRow(rawLine: string): { account: string; balance: number } | null {
   const regexMatch = rawLine.match(/^(.*?)(?:\s{2,}|\t|,)\s*([₹$€]?\s*-?[\d,]+(?:\.\d+)?(?:\s*(?:dr|cr))?)$/i);
   if (regexMatch) {
-    const account = regexMatch[1].trim().replace(/^["']|["']$/g, '');
+    let account = regexMatch[1].trim().replace(/^["']|["']$/g, '');
+    // Strip a leading serial-number column separated by a tab or 2+ spaces (e.g. "1\tParty Name")
+    account = account.replace(/^\d+(?:\t|\s{2,})/, '').trim();
     const balance = cleanNumeric(regexMatch[2]);
     if (account.length > 0 && !isNaN(balance)) {
       return { account, balance };
@@ -84,7 +105,8 @@ function extractAccountRow(rawLine: string): { account: string; balance: number 
   if (parts.length >= 2) {
     const balance = cleanNumeric(parts[parts.length - 1]);
     if (!isNaN(balance)) {
-      const account = parts.slice(0, parts.length - 1).join(' ').trim().replace(/^["']|["']$/g, '');
+      const startIdx = parts.length >= 3 && /^\d+$/.test(parts[0]) ? 1 : 0;
+      const account = parts.slice(startIdx, parts.length - 1).join(' ').trim().replace(/^["']|["']$/g, '');
       if (account.length > 0) {
         return { account, balance };
       }

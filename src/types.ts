@@ -14,6 +14,15 @@ export interface StatementData {
 
 export type PaperFormat = 'a4' | 'a4-landscape' | 'legal' | 'letter' | 'a5';
 
+export interface LinkedFileInfo {
+  path: string;
+  name: string;
+  lastModifiedMs: number;
+  lastSyncedAt: number;
+  status: 'linked' | 'missing' | 'error';
+  errorMessage?: string;
+}
+
 export interface PrintSettings {
   columns: 2 | 3;
   fontSize: 'compact' | 'normal';

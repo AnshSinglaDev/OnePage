@@ -4,9 +4,11 @@ import {
   ZoomOut, 
   RotateCcw,
   Printer,
-  ChevronDown
+  ChevronDown,
+  RefreshCw,
+  X
 } from 'lucide-react';
-import { PaperFormat, PrintSettings, StatementData } from '../types';
+import { PaperFormat, PrintSettings, StatementData, LinkedFileInfo } from '../types';
 import { formatINR, splitIntoColumns } from '../utils/parser';
 
 const PAPER_FORMATS: Record<PaperFormat, {
@@ -28,12 +30,28 @@ interface PrintSheetProps {
   data: StatementData;
   settings: PrintSettings;
   setSettings: React.Dispatch<React.SetStateAction<PrintSettings>>;
+  linkedFile?: LinkedFileInfo | null;
+  onReloadLinked?: () => void;
+  onUnlinkFile?: () => void;
+}
+
+function formatFileTime(ms: number): string {
+  if (!ms) return '';
+  return new Date(ms).toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }
 
 export const PrintSheet: React.FC<PrintSheetProps> = ({
   data,
   settings,
-  setSettings
+  setSettings,
+  linkedFile,
+  onReloadLinked,
+  onUnlinkFile
 }) => {
   const is3Col = settings.columns === 3;
   const activePaper = PAPER_FORMATS[settings.paperFormat || 'a4'];
@@ -83,8 +101,52 @@ export const PrintSheet: React.FC<PrintSheetProps> = ({
         }
       `}</style>
       
-      {/* Apple Floating Zoom & Paper Format Pill */}
-      <div className="no-print mb-4 bg-white/90 dark:bg-[#242426]/90 backdrop-blur-md border border-black/[0.08] dark:border-white/[0.08] text-neutral-600 dark:text-neutral-300 px-3 py-1 rounded-full shadow-apple-sm flex items-center gap-2.5 text-xs select-none shrink-0 transition-colors">
+      {/* Apple Floating Zoom & Paper Format Pill (+ Linked File Pill) */}
+      <div className="no-print mb-4 flex flex-wrap items-center justify-center gap-2 shrink-0 select-none">
+        {linkedFile && (
+          <div
+            className={`px-3 py-1 rounded-full border shadow-apple-sm flex items-center gap-1.5 text-[11px] whitespace-nowrap backdrop-blur-md ${
+              linkedFile.status === 'linked'
+                ? 'bg-white/90 dark:bg-[#242426]/90 border-black/[0.08] dark:border-white/[0.08] text-neutral-700 dark:text-neutral-200'
+                : 'bg-amber-50/95 dark:bg-amber-500/15 border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300'
+            }`}
+            title={
+              linkedFile.status === 'linked'
+                ? `Live-linked to ${linkedFile.path}\nFile modified: ${formatFileTime(linkedFile.lastModifiedMs)}`
+                : `${linkedFile.errorMessage || 'File not found'}: ${linkedFile.path}`
+            }
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                linkedFile.status === 'linked' ? 'bg-emerald-500' : 'bg-amber-500'
+              }`}
+            />
+            <span className="font-medium max-w-[180px] truncate">{linkedFile.name}</span>
+            <span className="text-neutral-400 dark:text-neutral-500">
+              &bull; {linkedFile.status === 'linked' ? formatFileTime(linkedFile.lastModifiedMs) : 'Missing'}
+            </span>
+            {onReloadLinked && (
+              <button
+                onClick={onReloadLinked}
+                className="p-0.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-neutral-500 dark:text-neutral-400 cursor-pointer"
+                title="Reload linked file now"
+              >
+                <RefreshCw className="w-3 h-3" />
+              </button>
+            )}
+            {onUnlinkFile && (
+              <button
+                onClick={onUnlinkFile}
+                className="p-0.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 cursor-pointer"
+                title="Unlink file"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className="bg-white/90 dark:bg-[#242426]/90 backdrop-blur-md border border-black/[0.08] dark:border-white/[0.08] text-neutral-600 dark:text-neutral-300 px-3 py-1 rounded-full shadow-apple-sm flex items-center gap-2.5 text-xs whitespace-nowrap transition-colors">
         <div className="relative flex items-center">
           <select
             value={settings.paperFormat || 'a4'}
@@ -148,6 +210,7 @@ export const PrintSheet: React.FC<PrintSheetProps> = ({
           <Printer className="w-3 h-3" />
           <span>Quick Print</span>
         </button>
+        </div>
       </div>
 
       {/* Printable Paper Sheets */}

@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import * as XLSX from 'xlsx';
+import { invoke } from '@tauri-apps/api/core';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { check, Update } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
-import { StatementData, PrintSettings } from './types';
+import { StatementData, PrintSettings, LinkedFileInfo } from './types';
 import { parseStatementText } from './utils/parser';
 import { SAMPLE_STATEMENT_TEXT } from './utils/sampleData';
 import { exportToDualColumnExcel } from './utils/exportExcel';
@@ -10,6 +12,50 @@ import { Toolbar } from './components/Toolbar';
 import { PrintSheet } from './components/PrintSheet';
 import { Inspector } from './components/Inspector';
 import { PasteModal } from './components/PasteModal';
+
+const LINKED_FILE_STORAGE_KEY = 'sa-linked-file';
+
+interface ReadLinkedFileResult {
+  path: string;
+  name: string;
+  modifiedMs: number;
+  bytes: number[];
+}
+
+function isTauriEnv(): boolean {
+  return Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
+}
+
+function formatLocalDate(ms: number): string {
+  const d = new Date(ms);
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function parseBytesToStatement(name: string, bytes: Uint8Array, modifiedMs?: number): StatementData | null {
+  try {
+    const isExcel = /\.(xlsx|xls)$/i.test(name);
+    let text = '';
+    if (isExcel) {
+      const wb = XLSX.read(bytes, { type: 'array' });
+      const firstSheet = wb.Sheets[wb.SheetNames[0]];
+      if (firstSheet) {
+        text = XLSX.utils.sheet_to_csv(firstSheet, { FS: '\t', blankrows: false });
+      }
+    } else {
+      text = new TextDecoder().decode(bytes);
+    }
+
+    if (!text) return null;
+    const fallbackDate = modifiedMs ? formatLocalDate(modifiedMs) : undefined;
+    const parsed = parseStatementText(text, { fallbackDate });
+    return parsed.entries.length > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 
 export default function App() {
   const [data, setData] = useState<StatementData>(() => parseStatementText(SAMPLE_STATEMENT_TEXT));
@@ -28,6 +74,17 @@ export default function App() {
     paperFormat: 'a4'
   }));
 
+  const [linkedFile, setLinkedFile] = useState<LinkedFileInfo | null>(() => {
+    try {
+      const raw = localStorage.getItem(LINKED_FILE_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as LinkedFileInfo;
+      return parsed?.path ? parsed : null;
+    } catch {
+      return null;
+    }
+  });
+
   const [isInspectorOpen, setIsInspectorOpen] = useState(false);
   const [isPasteModalOpen, setIsPasteModalOpen] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<Update | null>(null);
@@ -41,16 +98,116 @@ export default function App() {
     }
   });
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const lastAutoHeadersRef = useRef({
+    title: data.title,
+    subtitle: data.subtitle,
+    asOnDate: data.asOnDate,
+  });
+  const isReloadingRef = useRef(false);
 
-  const applyParsedData = useCallback((parsed: StatementData) => {
-    setData(parsed);
-    setSettings(prev => ({
-      ...prev,
-      companyTitle: parsed.title,
-      docSubtitle: parsed.subtitle,
-      asOnDate: parsed.asOnDate
-    }));
+  const persistLinkedFile = useCallback((info: LinkedFileInfo | null) => {
+    setLinkedFile(info);
+    try {
+      if (info) {
+        localStorage.setItem(LINKED_FILE_STORAGE_KEY, JSON.stringify(info));
+      } else {
+        localStorage.removeItem(LINKED_FILE_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage errors
+    }
   }, []);
+
+  const applyParsedData = useCallback((parsed: StatementData, options?: { preserveCustomHeaders?: boolean; keepLinked?: boolean }) => {
+    setData(parsed);
+    const prevAuto = lastAutoHeadersRef.current;
+    lastAutoHeadersRef.current = {
+      title: parsed.title,
+      subtitle: parsed.subtitle,
+      asOnDate: parsed.asOnDate,
+    };
+
+    setSettings(prev => {
+      if (options?.preserveCustomHeaders) {
+        return {
+          ...prev,
+          companyTitle: prev.companyTitle === prevAuto.title ? parsed.title : prev.companyTitle,
+          docSubtitle: prev.docSubtitle === prevAuto.subtitle ? parsed.subtitle : prev.docSubtitle,
+          asOnDate: prev.asOnDate === prevAuto.asOnDate ? parsed.asOnDate : prev.asOnDate,
+        };
+      }
+      return {
+        ...prev,
+        companyTitle: parsed.title,
+        docSubtitle: parsed.subtitle,
+        asOnDate: parsed.asOnDate,
+      };
+    });
+
+    if (!options?.keepLinked) {
+      persistLinkedFile(null);
+    }
+  }, [persistLinkedFile]);
+
+  const loadLinkedFileByPath = useCallback(async (filePath: string, isAutoRefresh = false) => {
+    if (!isTauriEnv() || isReloadingRef.current) return;
+    isReloadingRef.current = true;
+
+    try {
+      let res: ReadLinkedFileResult | null = null;
+      let lastErr: unknown = null;
+
+      // Retry briefly in case Excel/Tally is mid-save and temporarily locks the file
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          res = await invoke<ReadLinkedFileResult>('read_linked_file', { path: filePath });
+          break;
+        } catch (err) {
+          lastErr = err;
+          await new Promise(r => setTimeout(r, 350));
+        }
+      }
+
+      if (!res) {
+        const msg = typeof lastErr === 'string' ? lastErr : 'File unavailable';
+        const isMissing = /unavailable|not found|cannot find/i.test(msg);
+        setLinkedFile(prev => {
+          const next: LinkedFileInfo = {
+            path: filePath,
+            name: prev?.name || filePath.split(/[\\/]/).pop() || 'statement',
+            lastModifiedMs: prev?.lastModifiedMs || 0,
+            lastSyncedAt: prev?.lastSyncedAt || Date.now(),
+            status: isMissing ? 'missing' : 'error',
+            errorMessage: msg,
+          };
+          try {
+            localStorage.setItem(LINKED_FILE_STORAGE_KEY, JSON.stringify(next));
+          } catch {
+            // Ignore
+          }
+          return next;
+        });
+        return;
+      }
+
+      const parsed = parseBytesToStatement(res.name, Uint8Array.from(res.bytes), res.modifiedMs);
+      if (parsed) {
+        applyParsedData(parsed, {
+          preserveCustomHeaders: isAutoRefresh,
+          keepLinked: true,
+        });
+        persistLinkedFile({
+          path: res.path,
+          name: res.name,
+          lastModifiedMs: res.modifiedMs,
+          lastSyncedAt: Date.now(),
+          status: 'linked',
+        });
+      }
+    } finally {
+      isReloadingRef.current = false;
+    }
+  }, [applyParsedData, persistLinkedFile]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -61,10 +218,13 @@ export default function App() {
     }
   }, [theme]);
 
-  // Silent background check for updates on desktop launch
+  // Restore last linked file on launch & check for updates in Tauri desktop mode
   useEffect(() => {
-    const w = window as unknown as { __TAURI_INTERNALS__?: unknown };
-    if (!w.__TAURI_INTERNALS__) return;
+    if (!isTauriEnv()) return;
+
+    if (linkedFile?.path) {
+      loadLinkedFileByPath(linkedFile.path, false);
+    }
 
     check()
       .then((update) => {
@@ -75,7 +235,68 @@ export default function App() {
           console.debug('Updater check skipped:', err);
         }
       });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Watch linked file for changes (poll mtime + refresh on window focus)
+  useEffect(() => {
+    if (!isTauriEnv() || !linkedFile?.path) return;
+    const targetPath = linkedFile.path;
+    const knownMtime = linkedFile.lastModifiedMs;
+    const currentStatus = linkedFile.status;
+
+    const checkFileChanged = async () => {
+      if (isReloadingRef.current) return;
+      try {
+        const mtime = await invoke<number>('get_file_mtime', { path: targetPath });
+        if (mtime !== knownMtime || currentStatus !== 'linked') {
+          await loadLinkedFileByPath(targetPath, true);
+        }
+      } catch (err) {
+        if (currentStatus === 'linked') {
+          const msg = typeof err === 'string' ? err : 'File unavailable';
+          setLinkedFile(prev => (prev ? { ...prev, status: 'missing', errorMessage: msg } : prev));
+        }
+      }
+    };
+
+    const intervalId = window.setInterval(checkFileChanged, 1500);
+    const onFocus = () => {
+      checkFileChanged();
+    };
+    window.addEventListener('focus', onFocus);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [linkedFile?.path, linkedFile?.lastModifiedMs, linkedFile?.status, loadLinkedFileByPath]);
+
+  // Native Tauri drag-and-drop so dropped files are live-linked by path
+  useEffect(() => {
+    if (!isTauriEnv()) return;
+    let unlisten: (() => void) | undefined;
+
+    getCurrentWebview()
+      .onDragDropEvent((event) => {
+        if (event.payload.type === 'drop' && event.payload.paths.length > 0) {
+          const supported = event.payload.paths.find(p => /\.(xlsx|xls|csv|tsv|txt)$/i.test(p));
+          if (supported) {
+            loadLinkedFileByPath(supported, false);
+          }
+        }
+      })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {
+        // Fallback to HTML5 drop in non-Tauri environments
+      });
+
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, [loadLinkedFileByPath]);
 
   const handleInstallUpdate = async () => {
     if (!availableUpdate || isUpdating) return;
@@ -122,39 +343,34 @@ export default function App() {
   }, [applyParsedData]);
 
   const processUploadedFile = (file: File) => {
-    const isExcel = /\.(xlsx|xls)$/i.test(file.name);
     const reader = new FileReader();
-
     reader.onload = (event) => {
-      let text = '';
-      if (isExcel) {
-        const buffer = event.target?.result as ArrayBuffer;
-        if (buffer) {
-          const wb = XLSX.read(buffer, { type: 'array' });
-          const firstSheet = wb.Sheets[wb.SheetNames[0]];
-          if (firstSheet) {
-            text = XLSX.utils.sheet_to_csv(firstSheet, { FS: '\t', blankrows: false });
-          }
-        }
-      } else {
-        text = (event.target?.result as string) || '';
-      }
-
-      if (text) {
-        const parsed = parseStatementText(text);
-        if (parsed.entries.length > 0) applyParsedData(parsed);
-      }
+      const buffer = event.target?.result as ArrayBuffer;
+      if (!buffer) return;
+      const parsed = parseBytesToStatement(file.name, new Uint8Array(buffer), file.lastModified);
+      if (parsed) applyParsedData(parsed);
     };
+    reader.readAsArrayBuffer(file);
+  };
 
-    if (isExcel) {
-      reader.readAsArrayBuffer(file);
-    } else {
-      reader.readAsText(file);
+  const handleUploadClick = async () => {
+    if (isTauriEnv()) {
+      try {
+        const selectedPath = await invoke<string | null>('pick_statement_file');
+        if (selectedPath) {
+          await loadLinkedFileByPath(selectedPath, false);
+        }
+        return;
+      } catch {
+        // Fallback to standard file input if native dialog fails
+      }
     }
+    fileInputRef.current?.click();
   };
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
+    if (isTauriEnv()) return;
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       processUploadedFile(e.dataTransfer.files[0]);
     }
@@ -191,7 +407,7 @@ export default function App() {
         isInspectorOpen={isInspectorOpen}
         setIsInspectorOpen={setIsInspectorOpen}
         onOpenPasteModal={() => setIsPasteModalOpen(true)}
-        onUploadClick={() => fileInputRef.current?.click()}
+        onUploadClick={handleUploadClick}
         onExcelExport={() => exportToDualColumnExcel(data, settings)}
         onPrint={() => window.print()}
         updateVersion={availableUpdate?.version}
@@ -205,6 +421,9 @@ export default function App() {
           data={data}
           settings={settings}
           setSettings={setSettings}
+          linkedFile={linkedFile}
+          onReloadLinked={() => linkedFile?.path && loadLinkedFileByPath(linkedFile.path, true)}
+          onUnlinkFile={() => persistLinkedFile(null)}
         />
 
         <Inspector
