@@ -14,6 +14,8 @@ import { Inspector } from './components/Inspector';
 import { PasteModal } from './components/PasteModal';
 
 const LINKED_FILE_STORAGE_KEY = 'sa-linked-file';
+const LAST_DATA_STORAGE_KEY = 'sa-last-data';
+const SETTINGS_STORAGE_KEY = 'sa-print-settings';
 
 interface ReadLinkedFileResult {
   path: string;
@@ -58,21 +60,45 @@ function parseBytesToStatement(name: string, bytes: Uint8Array, modifiedMs?: num
 }
 
 export default function App() {
-  const [data, setData] = useState<StatementData>(() => parseStatementText(SAMPLE_STATEMENT_TEXT));
+  const [data, setData] = useState<StatementData>(() => {
+    try {
+      const raw = localStorage.getItem(LAST_DATA_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as StatementData;
+        if (parsed && Array.isArray(parsed.entries) && parsed.entries.length > 0) {
+          return parsed;
+        }
+      }
+    } catch {
+      // Fall back to sample data
+    }
+    return parseStatementText(SAMPLE_STATEMENT_TEXT);
+  });
 
-  const [settings, setSettings] = useState<PrintSettings>(() => ({
-    columns: 2,
-    fontSize: 'compact',
-    showBorders: true,
-    showIndex: true,
-    showSubtotals: false,
-    showGrandTotal: false,
-    companyTitle: data.title,
-    docSubtitle: data.subtitle,
-    asOnDate: data.asOnDate,
-    canvasZoom: 100,
-    paperFormat: 'a4'
-  }));
+  const [settings, setSettings] = useState<PrintSettings>(() => {
+    const defaults: PrintSettings = {
+      columns: 2,
+      fontSize: 'compact',
+      showBorders: true,
+      showIndex: true,
+      showSubtotals: false,
+      showGrandTotal: false,
+      companyTitle: data.title,
+      docSubtitle: data.subtitle,
+      asOnDate: data.asOnDate,
+      canvasZoom: 100,
+      paperFormat: 'a4'
+    };
+    try {
+      const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+      if (raw) {
+        return { ...defaults, ...(JSON.parse(raw) as Partial<PrintSettings>) };
+      }
+    } catch {
+      // Use defaults
+    }
+    return defaults;
+  });
 
   const [linkedFile, setLinkedFile] = useState<LinkedFileInfo | null>(() => {
     try {
@@ -203,11 +229,36 @@ export default function App() {
           lastSyncedAt: Date.now(),
           status: 'linked',
         });
+      } else {
+        persistLinkedFile({
+          path: res.path,
+          name: res.name,
+          lastModifiedMs: res.modifiedMs,
+          lastSyncedAt: Date.now(),
+          status: 'error',
+          errorMessage: 'No valid account rows found in file',
+        });
       }
     } finally {
       isReloadingRef.current = false;
     }
   }, [applyParsedData, persistLinkedFile]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LAST_DATA_STORAGE_KEY, JSON.stringify(data));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [data]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [settings]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -223,7 +274,7 @@ export default function App() {
     if (!isTauriEnv()) return;
 
     if (linkedFile?.path) {
-      loadLinkedFileByPath(linkedFile.path, false);
+      loadLinkedFileByPath(linkedFile.path, true);
     }
 
     check()
