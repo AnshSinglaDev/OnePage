@@ -1,5 +1,5 @@
 import React from 'react';
-import { X } from 'lucide-react';
+import { X, RefreshCw, ArrowUpCircle, CheckCircle2 } from 'lucide-react';
 import { PrintSettings, StatementData } from '../types';
 import { SAMPLE_DATASETS } from '../utils/sampleData';
 import { parseStatementText } from '../utils/parser';
@@ -10,6 +10,12 @@ interface InspectorProps {
   settings: PrintSettings;
   setSettings: React.Dispatch<React.SetStateAction<PrintSettings>>;
   onLoadData: (data: StatementData) => void;
+  appVersion?: string;
+  updateStatus?: 'idle' | 'checking' | 'available' | 'latest' | 'error';
+  availableUpdateVersion?: string;
+  isUpdating?: boolean;
+  onCheckForUpdates?: () => void;
+  onInstallUpdate?: () => void;
 }
 
 export const Inspector: React.FC<InspectorProps> = ({
@@ -17,7 +23,13 @@ export const Inspector: React.FC<InspectorProps> = ({
   onClose,
   settings,
   setSettings,
-  onLoadData
+  onLoadData,
+  appVersion = '1.0.2',
+  updateStatus = 'idle',
+  availableUpdateVersion,
+  isUpdating = false,
+  onCheckForUpdates,
+  onInstallUpdate,
 }) => {
   if (!isOpen) return null;
 
@@ -117,7 +129,7 @@ export const Inspector: React.FC<InspectorProps> = ({
       </div>
 
       {/* Sample Datasets */}
-      <div className="mt-auto pt-3 border-t border-black/[0.06] dark:border-white/[0.08]">
+      <div className="pt-3 border-t border-black/[0.06] dark:border-white/[0.08]">
         <label className="text-[11px] font-medium text-neutral-400 block mb-2">Sample Statements</label>
         <div className="space-y-1.5">
           {SAMPLE_DATASETS.map((ds) => (
@@ -133,6 +145,46 @@ export const Inspector: React.FC<InspectorProps> = ({
             </button>
           ))}
         </div>
+      </div>
+
+      {/* App Version & Updates */}
+      <div className="mt-auto pt-3 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2">
+        <div className="flex items-center justify-between text-[11px]">
+          <span className="text-neutral-400">Version</span>
+          <span className="font-mono font-medium text-neutral-600 dark:text-neutral-300">v{appVersion}</span>
+        </div>
+
+        {availableUpdateVersion && onInstallUpdate ? (
+          <button
+            onClick={onInstallUpdate}
+            disabled={isUpdating}
+            className="w-full px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <ArrowUpCircle className="w-3.5 h-3.5" />
+            <span>{isUpdating ? 'Installing Update...' : `Install Update v${availableUpdateVersion}`}</span>
+          </button>
+        ) : (
+          <button
+            onClick={onCheckForUpdates}
+            disabled={updateStatus === 'checking'}
+            className="w-full px-2.5 py-1.5 rounded-lg bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200/80 dark:hover:bg-neutral-700 disabled:opacity-60 text-[11px] text-neutral-700 dark:text-neutral-200 font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <RefreshCw className={`w-3 h-3 ${updateStatus === 'checking' ? 'animate-spin' : ''}`} />
+            <span>{updateStatus === 'checking' ? 'Checking for Updates...' : 'Check for Updates'}</span>
+          </button>
+        )}
+
+        {updateStatus === 'latest' && !availableUpdateVersion && (
+          <div className="flex items-center justify-center gap-1 text-[10px] text-emerald-600 dark:text-emerald-400">
+            <CheckCircle2 className="w-3 h-3" />
+            <span>You’re on the latest version</span>
+          </div>
+        )}
+        {updateStatus === 'error' && (
+          <div className="text-center text-[10px] text-amber-600 dark:text-amber-400">
+            Could not reach update server
+          </div>
+        )}
       </div>
 
     </aside>

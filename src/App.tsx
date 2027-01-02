@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import * as XLSX from 'xlsx';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { getVersion } from '@tauri-apps/api/app';
 import { check, Update } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { StatementData, PrintSettings, LinkedFileInfo } from './types';
@@ -115,6 +116,8 @@ export default function App() {
   const [isPasteModalOpen, setIsPasteModalOpen] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<Update | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
+  const [appVersion, setAppVersion] = useState('1.0.2');
+  const [updateStatus, setUpdateStatus] = useState<'idle' | 'checking' | 'available' | 'latest' | 'error'>('idle');
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
       const saved = localStorage.getItem('sa-theme');
@@ -277,9 +280,18 @@ export default function App() {
       loadLinkedFileByPath(linkedFile.path, true);
     }
 
+    getVersion()
+      .then((v) => setAppVersion(v))
+      .catch(() => {});
+
     check()
       .then((update) => {
-        if (update) setAvailableUpdate(update);
+        if (update) {
+          setAvailableUpdate(update);
+          setUpdateStatus('available');
+        } else {
+          setUpdateStatus('latest');
+        }
       })
       .catch((err) => {
         if (window.location.hostname === 'localhost') {
@@ -348,6 +360,23 @@ export default function App() {
       if (unlisten) unlisten();
     };
   }, [loadLinkedFileByPath]);
+
+  const handleCheckForUpdates = async () => {
+    if (!isTauriEnv() || updateStatus === 'checking') return;
+    setUpdateStatus('checking');
+    try {
+      const update = await check();
+      if (update) {
+        setAvailableUpdate(update);
+        setUpdateStatus('available');
+      } else {
+        setAvailableUpdate(null);
+        setUpdateStatus('latest');
+      }
+    } catch {
+      setUpdateStatus('error');
+    }
+  };
 
   const handleInstallUpdate = async () => {
     if (!availableUpdate || isUpdating) return;
@@ -483,6 +512,12 @@ export default function App() {
           settings={settings}
           setSettings={setSettings}
           onLoadData={applyParsedData}
+          appVersion={appVersion}
+          updateStatus={updateStatus}
+          availableUpdateVersion={availableUpdate?.version}
+          isUpdating={isUpdating}
+          onCheckForUpdates={handleCheckForUpdates}
+          onInstallUpdate={handleInstallUpdate}
         />
       </div>
 
